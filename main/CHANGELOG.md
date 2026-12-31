@@ -369,7 +369,15 @@ are UTC. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en
 - `getContent`, `getChapters` and `getChapterData` SKIP under `npm run verify` — they read
   a challenged route. All three were checked against gallery HTML captured from a browser.
 
-## Madaradex (current: v1.1.4)
+## Madaradex (current: v1.2.0)
+
+### 2027-01-01
+- Rebuilt for the site's new design: home rows, search, title pages and chapter lists read again.
+- Chapters open again; the site now verifies each reading session before it serves pages.
+- Chapter lists carry every chapter, not only the newest eighty.
+- Added Popular Today, Popular This Month, Most Viewed and Completed Series rows.
+- Added Type, Minimum rating and Uncensored filters, and Popular, Oldest and Z–A sort orders.
+- Chapter dates are exact rather than rounded to the day.
 
 ### 2026-10-30
 - Typing a keyword inside a home row's listing now searches for it instead of showing the row again.
