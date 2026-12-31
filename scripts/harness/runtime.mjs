@@ -104,6 +104,18 @@ function rejectCompressedRange(response, url) {
  * a CDN with a precompressed copy of the file sends back: a slice of the compressed bytes,
  * which the device then fails to decode. The source's own header, when it sets one, wins.
  */
+/**
+ * A device sends whatever `sec-fetch-mode` a source sets; Node's fetch overwrites the header
+ * with the request's own `mode`, which defaults to `cors`. A site that accepts only
+ * same-origin fetches on an endpoint (madaradex.org's reader access does, with a 403 for
+ * anything else) would then fail here and pass on the phone, so the header decides the mode.
+ */
+function fetchModeOf(headers) {
+  const entry = Object.entries(headers).find(([key]) => key.toLowerCase() === "sec-fetch-mode");
+  const mode = String(entry?.[1] ?? "").toLowerCase();
+  return mode === "same-origin" || mode === "no-cors" ? mode : "cors";
+}
+
 function withAcceptEncoding(headers) {
   const named = Object.keys(headers).some((key) => key.toLowerCase() === "accept-encoding");
   return named ? headers : { ...headers, "accept-encoding": "gzip, deflate, br" };
@@ -272,6 +284,7 @@ export function createHttpHost() {
           method,
           headers: withAcceptEncoding(message.headers ?? {}),
           body,
+          mode: fetchModeOf(message.headers ?? {}),
           redirect: "follow",
           signal: controller.signal,
         });
