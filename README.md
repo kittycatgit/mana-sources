@@ -19,7 +19,7 @@ from there.
 | Hiperdex | 1.2.4 | English | Explicit |
 | Hitomi | 1.5.6 | Multi-language | Explicit |
 | Imhentai | 1.1.2 | Multi-language | Explicit |
-| Madaradex | 1.1.4 | English | Explicit |
+| Madaradex | 1.2.0 | English | Explicit |
 | Manga18fx | 1.2.4 | English | Explicit |
 | Mangaball | 1.4.1 | Multi-language | Mixed |
 | Mangafire | 1.2.4 | Multi-language | Mixed |

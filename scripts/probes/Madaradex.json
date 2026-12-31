@@ -1,5 +1,13 @@
 {
   "query": "love",
   "contentId": "magic-emperor",
-  "chapterId": "chapter-906"
+  "chapterId": "chapter-906",
+  "searches": [
+    {
+      "label": "keyword typed inside a listing",
+      "query": "love",
+      "listId": "latest",
+      "expect": "love"
+    }
+  ]
 }

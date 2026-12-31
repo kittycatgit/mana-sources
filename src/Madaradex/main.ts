@@ -1,5 +1,4 @@
 import {
-  Body,
   CatalogRating,
   ContentRating,
   ContentType,
@@ -10,13 +9,10 @@ import {
   additionalInfo,
   type Chapter,
   type ChapterData,
-  type ChapterPage,
   type ChapterSource,
   type Content,
   type CoverRequestHandler,
-  type Cookie,
   type Highlight,
-  type HttpRequest,
   type Option,
   type PageLink,
   type PageLinkResolver,
@@ -37,14 +33,8 @@ import {
 import { load, type Cheerio, type CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
 
-import {
-  HTML_ACCEPT,
-  JSON_ACCEPT,
-  acceptStatus,
-  buildClient,
-  buildImageClient,
-  cookieHeader,
-} from "./client.ts";
+import { ReaderAccess, pageCountIn, readerConfigIn } from "./access.ts";
+import { HTML_ACCEPT, acceptStatus, buildClient, buildImageClient } from "./client.ts";
 import {
   FilterReader,
   buildSearchForm,
@@ -57,23 +47,20 @@ import {
   type SectionSpec,
 } from "./forms/index.ts";
 import {
-  AJAX_PATH,
   ANY,
   BASE_URL,
-  CDN_URL,
-  CONTENT_TYPE_BY_TAG,
+  CHAPTERS_PER_PAGE,
+  CONTENT_TYPE_BY_LABEL,
   FilterID,
+  IMAGE_REQUESTS_PER_SECOND,
+  INDEX_PATH,
   ListID,
   MATURE_GENRES,
-  POST_TYPE,
+  PAGE_SIZE,
   READING_MODE_BY_TYPE,
   SEARCH_FIELDS,
-  SHIELD_ACTION,
-  SHIELD_FINGERPRINT_COOKIE,
-  SHIELD_TOKEN_COOKIE,
-  SHIELD_TOKEN_MS,
   SORT_OPTIONS,
-  STATUS_BY_LABEL,
+  STATUS_BY_SLUG,
   SortID,
   TITLE_CACHE_MS,
   TITLE_ROUTE,
@@ -83,7 +70,7 @@ import {
 const info: SourceInfo = {
   id: "madaradex",
   name: "Madaradex",
-  version: "1.1.4",
+  version: "1.2.0",
   description: "Pulls manga, manhwa and manhua from madaradex.org",
   website: BASE_URL,
   rating: CatalogRating.EXPLICIT,
@@ -113,9 +100,7 @@ class MadaradexSource
   private images: HttpClient | undefined;
   private genreOptions: Option[] | undefined;
   private titleCache: { contentId: string; at: number; document: CheerioAPI } | undefined;
-  private fingerprint: string | undefined;
-  private shieldGrant: { cookies: Cookie[]; expires: number } | undefined;
-  private shieldRefresh: Promise<Cookie[]> | undefined;
+  private readonly reader = new ReaderAccess(() => this.http);
 
   private get http(): HttpClient {
     this.client ??= buildClient({
@@ -127,22 +112,18 @@ class MadaradexSource
     return this.client;
   }
 
-  // Chapter pages live on cdn.madaradex.org, which answers 403 with the site's own error
-  // page unless the request carries madaradex.org as its referer. Covers are served from
-  // the site itself and do not need it, but the header costs them nothing.
-  //
-  // Sending `origin` alongside it puts the 403 back: the CDN reads an origin as a
-  // cross-site XHR and refuses, where a bare referer reads as an <img> on the page.
+  // Covers are ordinary uploads on the site. Pages are not: each request has to carry the
+  // grant and a fresh signature for the reading session `getChapterData` opened, which is
+  // what `ReaderAccess.prepare` adds, and the site's own reader never has more than four
+  // page downloads in flight.
   private get imageHttp(): HttpClient {
-    this.images ??= buildImageClient({
-      referer: `${BASE_URL}/`,
-      prepare: async (request: HttpRequest) => {
-        if (!request.url.startsWith(CDN_URL)) return request;
-        const cookies = await this.shieldCookies();
-        if (cookies.length > 0) request.headers.set("cookie", cookieHeader(cookies));
-        return request;
-      },
-    });
+    if (!this.images) {
+      this.images = buildImageClient({
+        referer: `${BASE_URL}/`,
+        prepare: (request) => this.reader.prepare(request),
+      });
+      this.images.setRateLimit(IMAGE_REQUESTS_PER_SECOND, 1000);
+    }
     return this.images;
   }
 
@@ -150,11 +131,11 @@ class MadaradexSource
     return [
       {
         id: ListID.New,
-        title: "New Manga",
+        title: "New Titles",
         subtitle: "The newest series in the catalogue",
         style: SectionStyle.SimpleHero,
         limit: 10,
-        load: (page) => this.browse({ page, sort: SortID.NewManga, adult }),
+        load: (page) => this.browse({ page, sort: SortID.New, adult }),
       },
       {
         id: ListID.Latest,
@@ -165,28 +146,36 @@ class MadaradexSource
         load: (page) => this.browse({ page, sort: SortID.Latest, adult }),
       },
       {
-        id: ListID.Trending,
-        title: "Trending",
-        subtitle: "Climbing the site's ranks right now",
+        id: ListID.PopularToday,
+        title: "Popular Today",
+        subtitle: "What readers are opening right now",
         style: SectionStyle.DetailedDoubleRowPaged,
         limit: 15,
-        load: (page) => this.browse({ page, sort: SortID.Trending, adult }),
+        load: (page) => this.browse({ page, sort: SortID.PopularToday, adult }),
       },
       {
-        id: ListID.Popular,
-        title: "Most Read",
-        subtitle: "The titles this site opens most",
+        id: ListID.PopularMonth,
+        title: "Popular This Month",
+        subtitle: "The month's most-read series",
         style: SectionStyle.DetailedTripleRowPaged,
+        limit: 15,
+        load: (page) => this.browse({ page, sort: SortID.PopularMonth, adult }),
+      },
+      {
+        id: ListID.Views,
+        title: "Most Viewed",
+        subtitle: "The titles this site opens most, all time",
+        style: SectionStyle.SimpleTripleRow,
         limit: 15,
         load: (page) => this.browse({ page, sort: SortID.Views, adult }),
       },
       {
-        id: ListID.TopRated,
-        title: "Top Rated",
-        subtitle: "Scored highest by readers",
+        id: ListID.Completed,
+        title: "Completed Series",
+        subtitle: "Finished runs, the most recently updated first",
         style: SectionStyle.SimpleTripleRow,
         limit: 15,
-        load: (page) => this.browse({ page, sort: SortID.Rating, adult }),
+        load: (page) => this.browse({ page, sort: SortID.Latest, status: "end", adult }),
       },
       {
         id: ListID.Alphabetical,
@@ -194,7 +183,7 @@ class MadaradexSource
         subtitle: "The whole catalogue, in alphabetical order",
         style: SectionStyle.Grid,
         limit: 15,
-        load: (page) => this.browse({ page, sort: SortID.Alphabet, adult }),
+        load: (page) => this.browse({ page, sort: SortID.AZ, adult }),
       },
     ];
   }
@@ -206,7 +195,7 @@ class MadaradexSource
       tags: SearchMultiPickerSheet({
         id: FilterID.Genres,
         title: "Genres",
-        subtitle: "Matches a title carrying any of these",
+        subtitle: "Matches a title carrying these",
         options: await this.genres(),
       }),
       tagsHeader: "Genres",
@@ -235,11 +224,13 @@ class MadaradexSource
     return this.browse({
       page: pageOf(request),
       query: request.query?.trim() ?? "",
-      sort: resolveSortId(SORT_OPTIONS, request, SortID.Relevance),
+      sort: resolveSortId(SORT_OPTIONS, request, SortID.Latest),
       genres: filters.options(FilterID.Genres),
       matchAllGenres: filters.toggle(FilterID.MatchAllGenres),
-      statuses: filters.options(FilterID.Status),
+      type: chosen(filters.option(FilterID.Type)),
+      status: chosen(filters.option(FilterID.Status)),
       adult: chosen(filters.option(FilterID.Adult)) ?? ceiling,
+      minRating: chosen(filters.option(FilterID.MinRating)),
       author: filters.text(FilterID.Author),
       artist: filters.text(FilterID.Artist),
     });
@@ -248,29 +239,36 @@ class MadaradexSource
   async getContent(contentId: string): Promise<Content> {
     const $ = await this.titlePage(contentId);
 
-    const title = text($(".post-title h1").first());
+    const title = text($("#mdxr-series-title").first());
     if (title === "") {
       throw new Error(
         `Madaradex has no title at "${contentId}". The series may have been unpublished or renamed.`,
       );
     }
 
-    const genres = termsIn($, detail($, "Genre"));
-    const tags = termsIn($, detail($, "Tag"));
+    const genres = termsIn($, termGroup($, "genres"));
+    const tags = termsIn($, termGroup($, "tags"));
     const all = [...genres, ...tags];
-    const contentType = contentTypeFrom(tags);
+    const contentType = contentTypeOf(text($(".mdxr-series-cover .mdxr-type-badge").first()), tags);
     const mode = READING_MODE_BY_TYPE[contentType];
-    const status = STATUS_BY_LABEL[text(detail($, "Status")).toLowerCase()];
-    const alternatives = splitList(text(detail($, "Alternative")));
+    const status =
+      STATUS_BY_SLUG[
+        $("[data-detail-field='status'] [data-series-status]").attr("data-series-status") ?? ""
+      ];
+    const alternatives = alternativeTitles($);
 
     const staff = [
-      ...termsIn($, detail($, "Author")).map((term) => staffItem(term.title, "Author")),
-      ...termsIn($, detail($, "Artist")).map((term) => staffItem(term.title, "Artist")),
+      ...termsIn($, $("[data-detail-field='author']")).map((term) =>
+        staffItem(term.title, "Author"),
+      ),
+      ...termsIn($, $("[data-detail-field='artist']")).map((term) =>
+        staffItem(term.title, "Artist"),
+      ),
     ].filter((item): item is StaffItem => item !== undefined);
 
     return {
       title,
-      cover: absolute(imageSrc($(".summary_image img").first())),
+      cover: absolute(imageSrc($(".mdxr-series-cover img").first())),
       summary: summaryOf($),
       tags: all,
       contentType,
@@ -295,25 +293,37 @@ class MadaradexSource
   }
 
   async getChapters(contentId: string): Promise<Chapter[]> {
-    const $ = await this.titlePage(contentId);
+    const first = await this.titlePage(contentId);
+    const pages = chapterPagesOf(first);
+    const documents = [first];
+    for (let page = 2; page <= pages; page++) {
+      documents.push(await this.page(chapterListUrl(contentId, page)));
+    }
 
-    // The list is rendered newest-first and `index` has to run from the first chapter, so
-    // it is reversed before anything is assigned an index.
-    const entries = $("li.wp-manga-chapter").toArray().reverse();
+    // Every list page is newest-first and `index` has to run from the first chapter, so
+    // the rows are gathered in site order and reversed once before anything is numbered.
+    const rows = documents.flatMap(($) =>
+      $("li.wp-manga-chapter")
+        .toArray()
+        .map((node) => $(node)),
+    );
+    rows.reverse();
+
     const chapters: Chapter[] = [];
-
-    for (const node of entries) {
-      const entry = $(node);
-      const link = entry.find("a").first();
+    const seen = new Set<string>();
+    for (const entry of rows) {
+      const link = entry.find("a[href]").first();
       const chapterId = lastSegment(link.attr("href"));
-      if (chapterId === "") continue;
+      if (chapterId === "" || seen.has(chapterId)) continue;
+      seen.add(chapterId);
 
-      const title = text(link);
+      const name = entry.find(".mdxr-chapter-name").first();
+      const title = text(name) || text(link);
       chapters.push({
         chapterId,
-        number: chapterNumber(title, chapters.length + 1),
+        number: chapterNumber(name.attr("data-chapter-number"), title, chapters.length + 1),
         index: chapters.length,
-        date: releaseDate($, entry) ?? new Date(0),
+        date: releaseDate(entry, name) ?? new Date(0),
         language: DefinedLanguages.ENGLISH,
         title: title || `Chapter ${chapters.length + 1}`,
         webUrl: chapterUrl(contentId, chapterId),
@@ -329,18 +339,24 @@ class MadaradexSource
   }
 
   async getChapterData(contentId: string, chapterId: string): Promise<ChapterData> {
-    const $ = await this.page(chapterUrl(contentId, chapterId));
+    const url = chapterUrl(contentId, chapterId);
+    const html = await (await this.http.get(url, acceptStatus(404))).text();
 
-    const pages: ChapterPage[] = $(".reading-content .page-break img")
-      .toArray()
-      .map((node) => absolute(imageSrc($(node))))
-      .filter(Boolean)
-      .map((url) => ({ url }));
-
-    if (pages.length === 0) {
-      throw new Error(`Madaradex returned no pages for "${chapterId}" of "${contentId}".`);
+    const reader = readerConfigIn(html);
+    if (!reader) {
+      throw new Error(
+        `Madaradex returned no pages for "${chapterId}" of "${contentId}". The chapter may have been removed.`,
+      );
     }
-    return { pages };
+
+    const access = await this.reader.open(url, reader.claim, reader);
+    const listed = pageCountIn(html);
+    if (listed > 0 && access.pages.length < listed) {
+      throw new Error(
+        `Madaradex granted ${access.pages.length} of the ${listed} pages in "${chapterId}"; reopen the chapter.`,
+      );
+    }
+    return { pages: access.pages.map((pageUrl) => ({ url: pageUrl })) };
   }
 
   getCoverTransport(): HttpClient {
@@ -351,56 +367,6 @@ class MadaradexSource
     return this.imageHttp;
   }
 
-  /**
-   * The `madaradex-shield` plugin now gates the CDN on the pair of cookies the reader page
-   * sets from its own inline script, and the referer alone is no longer enough: `mdx_fp`, a
-   * fingerprint the page mints client-side, and `mdx_auth`, the short-lived token
-   * `admin-ajax.php` hands back in exchange for it. All three have to be present — the CDN
-   * answers 403 to any two of them.
-   *
-   * The refresh is shared, because the app asks for every page of a chapter at once and an
-   * uncached grant would otherwise mint a token per image.
-   */
-  private async shieldCookies(): Promise<Cookie[]> {
-    const grant = this.shieldGrant;
-    if (grant && Date.now() < grant.expires) return grant.cookies;
-
-    this.shieldRefresh ??= this.refreshShield().finally(() => {
-      this.shieldRefresh = undefined;
-    });
-    return this.shieldRefresh;
-  }
-
-  private async refreshShield(): Promise<Cookie[]> {
-    // The fingerprint outlives the token it authorises, exactly as the site's 30-day cookie
-    // does, so a refresh reuses the one the earlier grant was issued against.
-    const fingerprint = (this.fingerprint ??= randomFingerprint());
-
-    const response = await this.http.post(
-      `${BASE_URL}${AJAX_PATH}`,
-      Body.form({ action: SHIELD_ACTION }),
-      {
-        headers: {
-          accept: JSON_ACCEPT,
-          cookie: cookieHeader([{ name: SHIELD_FINGERPRINT_COOKIE, value: fingerprint }]),
-        },
-      },
-    );
-
-    const setCookie = response.headers.get("set-cookie") ?? "";
-    const token = cookieValue(setCookie, SHIELD_TOKEN_COOKIE);
-    // A site that has dropped the plugin stops issuing the token; the referer alone is then
-    // what it was before, so this reports no cookies rather than failing the whole read.
-    if (token === "") return [];
-
-    const cookies: Cookie[] = [
-      { name: SHIELD_FINGERPRINT_COOKIE, value: fingerprint },
-      { name: SHIELD_TOKEN_COOKIE, value: token },
-    ];
-    this.shieldGrant = { cookies, expires: Date.now() + tokenLifetime(setCookie) };
-    return cookies;
-  }
-
   private async browse(query: BrowseQuery): Promise<PagedSearchResult> {
     const $ = await this.page(browseUrl(query));
     const results = highlightsFrom($);
@@ -408,25 +374,30 @@ class MadaradexSource
 
     return {
       results,
-      isLastPage: results.length === 0 || query.page >= pages,
+      isLastPage: results.length < PAGE_SIZE || query.page >= pages,
     };
   }
 
+  /** The browse form lists every genre with the id its filter takes. */
   private async genres(): Promise<Option[]> {
     if (this.genreOptions) return this.genreOptions;
 
-    const $ = await this.page(`${BASE_URL}/all/`);
-    const options = $(".genres_wrap a[href*='/genre/']")
+    const $ = await this.page(`${BASE_URL}${INDEX_PATH}?mdxr_index=1`);
+    const options = $("select[name^='genre_state[']")
       .toArray()
-      // Each row reads "Action (74)"; the count belongs to the index, not to the option.
-      .map((node) => ({
-        id: lastSegment($(node).attr("href")),
-        title: text($(node)).replace(/\s*\(\s*[\d,]+\s*\)\s*$/, ""),
-      }))
+      .map((node) => {
+        const select = $(node);
+        const id = /genre_state\[(\d+)\]/.exec(select.attr("name") ?? "")?.[1] ?? "";
+        const label = select.closest("label");
+        const title = text(label.clone().children().remove().end());
+        return { id, title };
+      })
       .filter((option) => option.id !== "" && option.title !== "");
 
     if (options.length === 0) {
-      throw new Error("Madaradex published no genre list on /all/; the filter cannot be built.");
+      throw new Error(
+        "Madaradex published no genre list on its browse page; the filter cannot be built.",
+      );
     }
 
     this.genreOptions = options;
@@ -434,10 +405,9 @@ class MadaradexSource
   }
 
   /**
-   * The whole chapter list is inline on the title page, so `getContent` and `getChapters`
-   * would otherwise fetch the same document twice back to back — 400 KB each on a long
-   * series. The window is short enough that a chapter posted between the two calls is the
-   * only thing it can hide, and that one arrives on the next open.
+   * The first page of the chapter list is inline on the title page, so `getContent` and
+   * `getChapters` would otherwise fetch the same document twice back to back. The window is
+   * short enough that a chapter posted between the two calls is the only thing it can hide.
    */
   private async titlePage(contentId: string): Promise<CheerioAPI> {
     const cached = this.titleCache;
@@ -459,25 +429,29 @@ class MadaradexSource
 
   /**
    * The host's rating policy has no equivalent on this site beyond its own adult flag, so
-   * a policy that permits nothing above SUGGESTIVE becomes `adult=0`.
+   * a policy that permits nothing above SUGGESTIVE becomes `nsfw=exclude`.
    */
   private adultCeiling(context: SourceContext | undefined): string | undefined {
     const allowed = context?.allowedContentRatings;
     if (!allowed || allowed.length === 0) return undefined;
     const mature =
       allowed.includes(ContentRating.MATURE) || allowed.includes(ContentRating.EXPLICIT);
-    return mature ? undefined : "0";
+    return mature ? undefined : "exclude";
   }
 }
 
 // -- site shapes -------------------------------------------------------------
 
 function titleUrl(contentId: string): string {
-  return `${BASE_URL}/${TITLE_ROUTE}/${encodeURIComponent(contentId)}`;
+  return `${BASE_URL}/${TITLE_ROUTE}/${encodeURIComponent(contentId)}/`;
 }
 
 function chapterUrl(contentId: string, chapterId: string): string {
-  return `${titleUrl(contentId)}/${encodeURIComponent(chapterId)}`;
+  return `${titleUrl(contentId)}${encodeURIComponent(chapterId)}/`;
+}
+
+function chapterListUrl(contentId: string, page: number): string {
+  return withQuery(titleUrl(contentId), { mdxr_chapter_page: String(page) });
 }
 
 /** A picker's "Any" row means "omit the parameter", which is not a value the site takes. */
@@ -486,51 +460,64 @@ function chosen(value: string): string | undefined {
 }
 
 /**
- * `withQuery` builds a `Record`, so the repeated `genre[]` / `status[]` keys the advanced
- * search takes are appended by hand. `s` is appended the same way because it has to be
- * present even when empty: without it WordPress renders the archive template instead of
- * the search results this parser reads.
+ * `withQuery` builds a `Record`, so the `genre_state[<id>]` keys the browse form sends are
+ * appended by hand. `mdxr_index=1` is what makes `/all/` answer with the filterable index
+ * rather than the theme's static page.
  */
 function browseUrl(query: BrowseQuery): string {
-  const base = query.page > 1 ? `${BASE_URL}/page/${query.page}/` : `${BASE_URL}/`;
-  const url = withQuery(base, {
-    post_type: POST_TYPE,
-    m_orderby: query.sort === SortID.Relevance ? undefined : query.sort,
-    op: query.matchAllGenres ? "1" : undefined,
-    adult: query.adult,
-    author: query.author,
-    artist: query.artist,
+  const url = withQuery(`${BASE_URL}${INDEX_PATH}`, {
+    mdxr_index: "1",
+    q: query.query || undefined,
+    order: query.sort,
+    type: query.type,
+    status: query.status,
+    nsfw: query.adult,
+    min_rating: query.minRating,
+    author_q: query.author || undefined,
+    artist_q: query.artist || undefined,
+    match: (query.genres ?? []).length > 0 ? (query.matchAllGenres ? "all" : "any") : undefined,
+    mdxr_page: query.page > 1 ? String(query.page) : undefined,
   });
 
-  const repeated = [
-    ...(query.genres ?? []).map((genre) => `genre%5B%5D=${encodeURIComponent(genre)}`),
-    ...(query.statuses ?? []).map((status) => `status%5B%5D=${encodeURIComponent(status)}`),
-  ];
-
-  return [url, `s=${encodeURIComponent(query.query ?? "")}`, ...repeated].join("&");
+  const genres = (query.genres ?? []).map(
+    (genre) => `genre_state%5B${encodeURIComponent(genre)}%5D=include`,
+  );
+  return [url, ...genres].join("&");
 }
 
 function totalPages($: CheerioAPI): number {
-  const label = text($(".wp-pagenavi .pages").first());
+  const label = text($(".mdxr-index-page-count").first());
   const parsed = /of\s+([\d,]+)/i.exec(label)?.[1];
   if (parsed === undefined) return 1;
   const pages = Number.parseInt(parsed.replace(/,/g, ""), 10);
   return Number.isFinite(pages) && pages > 0 ? pages : 1;
 }
 
+/**
+ * `Page 1 of 12 (925 chapters)` in the paging toolbar — the `<nav>`, not the "find a
+ * chapter" `<form>` that shares its class. A short series has no paging toolbar at all.
+ */
+function chapterPagesOf($: CheerioAPI): number {
+  const label = text($("nav.mdxr-chapter-toolbar").first());
+  const parsed = /page\s+\d+\s+of\s+(\d+)/i.exec(label)?.[1];
+  const pages = Number.parseInt(parsed ?? "", 10);
+  if (Number.isFinite(pages) && pages > 0) return pages;
+  return $("li.wp-manga-chapter").length >= CHAPTERS_PER_PAGE ? 2 : 1;
+}
+
 function highlightsFrom($: CheerioAPI): Highlight[] {
   const results: Highlight[] = [];
 
-  for (const node of $(".c-tabs-item__content").toArray()) {
+  for (const node of $("article.mdxr-card").toArray()) {
     const row = $(node);
-    const link = row.find(".post-title a").first();
+    const link = row.find(".mdxr-card-copy h3 a").first();
     const id = lastSegment(link.attr("href"));
     const title = text(link);
     if (id === "" || title === "") continue;
 
     const subtitle = [
-      text(row.find(".tab-meta .latest-chap .chapter").first()),
-      text(row.find(".post-content_item.mg_status .summary-content").first()),
+      text(row.find(".mdxr-chapter-shortcut-name").first()),
+      text(row.find(".mdxr-list-status").first()),
       scoreOf(row),
     ]
       .filter(Boolean)
@@ -539,7 +526,7 @@ function highlightsFrom($: CheerioAPI): Highlight[] {
     results.push({
       id,
       title,
-      cover: absolute(imageSrc(row.find(".tab-thumb img").first())),
+      cover: absolute(imageSrc(row.find("img.mdxr-cover").first())),
       webUrl: titleUrl(id),
       ...(subtitle === "" ? {} : { subtitle }),
     });
@@ -549,12 +536,12 @@ function highlightsFrom($: CheerioAPI): Highlight[] {
 }
 
 function scoreOf(row: Cheerio<AnyNode>): string {
-  const score = text(row.find(".tab-meta .rating .score").first());
+  const score = text(row.find(".mdxr-card-rating").first());
   return score === "" ? "" : `★ ${score}`;
 }
 
 function summaryOf($: CheerioAPI): string {
-  const content = $(".description-summary .summary__content").first();
+  const content = $("#mdxr-summary-text").first();
   const paragraphs = content
     .find("p")
     .toArray()
@@ -565,13 +552,27 @@ function summaryOf($: CheerioAPI): string {
   return paragraphs.length > 0 ? paragraphs.join("\n\n") : text(content);
 }
 
-function isAdultPage($: CheerioAPI): boolean {
-  return ($("body").attr("class") ?? "").split(/\s+/).includes("adult-content");
+function alternativeTitles($: CheerioAPI): string[] {
+  const seen = new Set<string>();
+  const titles: string[] = [];
+  for (const node of $(".mdxr-alternative-titles bdi").toArray()) {
+    const title = text($(node));
+    if (title === "" || seen.has(title)) continue;
+    seen.add(title);
+    titles.push(title);
+  }
+  return titles;
 }
 
-function contentTypeFrom(tags: readonly Tag[]): ContentType {
+function isAdultPage($: CheerioAPI): boolean {
+  return $(".mdxr-series-cover .mdxr-age-badge[data-main-badge='adult']").length > 0;
+}
+
+function contentTypeOf(badge: string, tags: readonly Tag[]): ContentType {
+  const labelled = CONTENT_TYPE_BY_LABEL[badge.toLowerCase()];
+  if (labelled !== undefined) return labelled;
   for (const tag of tags) {
-    const type = CONTENT_TYPE_BY_TAG[tag.title.toLowerCase()];
+    const type = CONTENT_TYPE_BY_LABEL[tag.title.toLowerCase()];
     if (type !== undefined) return type;
   }
   return ContentType.MANGA;
@@ -589,29 +590,6 @@ function staffItem(name: string, role: string): StaffItem | undefined {
   const trimmed = name.trim();
   if (trimmed === "") return undefined;
   return additionalInfo.staff.item({ id: `${role}:${trimmed}`, title: trimmed, subtitle: role });
-}
-
-// -- shield ------------------------------------------------------------------
-
-/** Opaque to the server — the site's own script fills it with 16 random bytes in hex. */
-function randomFingerprint(): string {
-  let value = "";
-  while (value.length < 32) value += Math.floor(Math.random() * 16).toString(16);
-  return value;
-}
-
-function cookieValue(setCookie: string, name: string): string {
-  return new RegExp(`(?:^|[;,\\s])${name}=([^;,\\s]+)`).exec(setCookie)?.[1] ?? "";
-}
-
-/**
- * Four fifths of the token's own `Max-Age`, so a grant is replaced before the CDN starts
- * refusing it — the page transport never sees the response and cannot retry on a 403.
- */
-function tokenLifetime(setCookie: string): number {
-  const seconds = Number.parseInt(/max-age=(\d+)/i.exec(setCookie)?.[1] ?? "", 10);
-  const window = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : SHIELD_TOKEN_MS;
-  return Math.floor(window * 0.8);
 }
 
 // -- parsing -----------------------------------------------------------------
@@ -647,29 +625,16 @@ function lastSegment(href: string | undefined): string {
   return last.startsWith("http") ? "" : decodeURIComponent(last);
 }
 
-function splitList(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-}
-
-/**
- * Every field on a title page is a `.post-content_item` whose `<h5>` names it. The wording
- * varies between singular and `(s)` forms, so the label is matched by prefix; a positional
- * selector breaks the moment a title is missing one of them.
- */
-function detail($: CheerioAPI, label: string): Cheerio<AnyNode> {
-  return $(".post-content_item")
-    .filter((_, node) => text($(node).find(".summary-heading h5").first()).startsWith(label))
-    .first()
-    .find(".summary-content")
-    .first();
+/** A title's genres and tags each sit in a `.mdxr-term-group`, preview and overflow alike. */
+function termGroup($: CheerioAPI, group: string): Cheerio<AnyNode> {
+  return $(`.mdxr-term-group[data-term-group='${group}']`).first();
 }
 
 function termsIn($: CheerioAPI, block: Cheerio<AnyNode>): Tag[] {
-  const links = block.find("a").toArray();
-  const names = links.length > 0 ? links.map((node) => text($(node))) : splitList(text(block));
+  const names = block
+    .find("a")
+    .toArray()
+    .map((node) => text($(node)));
 
   const seen = new Set<string>();
   const terms: Tag[] = [];
@@ -681,71 +646,29 @@ function termsIn($: CheerioAPI, block: Cheerio<AnyNode>): Tag[] {
   return terms;
 }
 
-function chapterNumber(title: string, fallback: number): number {
-  const marked = /(?:chapter|ch\.?|#)\s*(\d+(?:\.\d+)?)/i.exec(title);
-  if (marked?.[1]) return Number.parseFloat(marked[1]);
+function chapterNumber(marked: string | undefined, title: string, fallback: number): number {
+  const declared = Number.parseFloat(marked ?? "");
+  if (Number.isFinite(declared)) return declared;
+  const titled = /(?:chapter|ch\.?|#)\s*(\d+(?:\.\d+)?)/i.exec(title);
+  if (titled?.[1]) return Number.parseFloat(titled[1]);
   const trailing = /(\d+(?:\.\d+)?)\s*$/.exec(title);
   if (trailing?.[1]) return Number.parseFloat(trailing[1]);
   return fallback;
 }
 
-const MONTHS: readonly string[] = [
-  "january",
-  "february",
-  "march",
-  "april",
-  "may",
-  "june",
-  "july",
-  "august",
-  "september",
-  "october",
-  "november",
-  "december",
-];
-
-const RELATIVE_UNITS: Record<string, number> = {
-  second: 1000,
-  minute: 60_000,
-  hour: 3_600_000,
-  day: 86_400_000,
-  week: 604_800_000,
-  month: 2_592_000_000,
-  year: 31_536_000_000,
-};
-
-/** `August 7, 2025`, pinned to UTC so the parsed day does not shift with the device. */
-function parseAbsoluteDate(raw: string): Date | undefined {
-  const match = /^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})$/.exec(raw.trim());
-  if (!match) return undefined;
-
-  const month = MONTHS.indexOf((match[1] ?? "").toLowerCase());
-  const day = Number.parseInt(match[2] ?? "", 10);
-  const year = Number.parseInt(match[3] ?? "", 10);
-  if (month < 0 || !Number.isFinite(day) || !Number.isFinite(year)) return undefined;
-
-  return new Date(Date.UTC(year, month, day));
-}
-
-/** `22 hours ago` — the only date a chapter posted this week carries. */
-function parseRelativeDate(raw: string): Date | undefined {
-  const match = /(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago/i.exec(raw);
-  const unit = RELATIVE_UNITS[(match?.[2] ?? "").toLowerCase()];
-  const count = Number.parseInt(match?.[1] ?? "", 10);
-  if (unit === undefined || !Number.isFinite(count)) return undefined;
-
-  return new Date(Date.now() - count * unit);
-}
-
 /**
- * A chapter row carries `<i>August 7, 2025</i>` once it is a week old and an
- * `<a class="c-new-tag" title="22 hours ago">` before that — never both.
+ * A row carries the release twice: a unix timestamp on the name and an ISO-like `datetime`
+ * (`2026-10-18 01:33:54`, UTC) on the `<time>`. The timestamp is read first and the
+ * `datetime` is the fallback, with its space turned into the `T` that `Date` requires.
  */
-function releaseDate($: CheerioAPI, entry: Cheerio<AnyNode>): Date | undefined {
-  const cell = entry.find(".chapter-release-date").first();
-  const absoluteDate = parseAbsoluteDate(text(cell.find("i").first()));
-  if (absoluteDate) return absoluteDate;
-  return parseRelativeDate(cell.find("a").first().attr("title") ?? "");
+function releaseDate(entry: Cheerio<AnyNode>, name: Cheerio<AnyNode>): Date | undefined {
+  const stamp = Number.parseInt(name.attr("data-chapter-release") ?? "", 10);
+  if (Number.isFinite(stamp) && stamp > 0) return new Date(stamp * 1000);
+
+  const iso = (entry.find("time[datetime]").first().attr("datetime") ?? "").trim();
+  if (iso === "") return undefined;
+  const parsed = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso.replace(" ", "T")}Z`);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }
 
 export class Target extends MadaradexSource {}
