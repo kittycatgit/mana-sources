@@ -369,9 +369,10 @@ are UTC. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en
 - `getContent`, `getChapters` and `getChapterData` SKIP under `npm run verify` — they read
   a challenged route. All three were checked against gallery HTML captured from a browser.
 
-## Madaradex (current: v1.2.0)
+## Madaradex (current: v1.2.1)
 
 ### 2027-01-01
+- Chapters open on the device: the reading session runs whole inside the page that verifies it, and a check that needs a tap is handed to the app's browser.
 - Rebuilt for the site's new design: home rows, search, title pages and chapter lists read again.
 - Chapters open again; the site now verifies each reading session before it serves pages.
 - Chapter lists carry every chapter, not only the newest eighty.
