@@ -66,6 +66,18 @@ const CONTENT_RATING = { 0: "SAFE", 1: "SUGGESTIVE", 2: "MATURE", 3: "EXPLICIT" 
 /** `RequestOrigin` in the runtime: which transport the app asks a source for. */
 const ORIGIN = { Cover: 1, Page: 2 };
 
+/** The image format a base64 body starts with, or `undefined` when it is not an image. */
+function rawImageType(base64) {
+  const head = Buffer.from(String(base64).slice(0, 24), "base64");
+  const hex = head.subarray(0, 12).toString("hex");
+  if (hex.startsWith("ffd8ff")) return "jpeg";
+  if (hex.startsWith("89504e470d0a1a0a")) return "png";
+  if (hex.startsWith("474946383")) return "gif";
+  if (hex.startsWith("52494646") && head.subarray(8, 12).toString("latin1") === "WEBP") return "webp";
+  if (head.subarray(4, 8).toString("latin1") === "ftyp") return "avif";
+  return undefined;
+}
+
 /**
  * Fetches a handful of URLs and reports the ones that do not come back as images.
  *
@@ -526,9 +538,21 @@ async function verify(name, probe, verbose) {
         for (const page of data.pages) {
           assert(page.url || page.raw, "page has neither url nor raw");
         }
+        // A `raw` page is bytes the app shows as they are, so they have to be an image: a
+        // reader that hands back an error body, or ciphertext, as base64 passes every shape.
+        const rawPages = data.pages.filter((page) => typeof page.raw === "string");
+        for (const page of rawPages) {
+          const type = rawImageType(page.raw);
+          assert(type, `a raw page is not an image (starts ${JSON.stringify(page.raw.slice(0, 12))})`);
+        }
         // A chapter of the same page repeated is a reader showing one image forever.
         assertDistinct(data.pages, (page) => page.url ?? page.raw, "getChapterData");
-        return `${data.pages.length} pages`;
+        const sizes = rawPages.map((page) => Math.round((page.raw.length * 3) / 4 / 1024));
+        const detail =
+          rawPages.length === 0
+            ? ""
+            : `, ${rawPages.length} as bytes (${Math.min(...sizes)}–${Math.max(...sizes)} KB)`;
+        return `${data.pages.length} pages${detail}`;
       });
     }
   }
