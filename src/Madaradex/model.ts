@@ -20,15 +20,15 @@ export const CHAPTERS_PER_PAGE = 80;
 export const ACCESS_PATH = "/mdx-reader-access/";
 export const IMAGE_PREFIX = "/mdx-reader-image/";
 export const ACCESS_SCHEME = 8;
-export const CHALLENGE_LABEL = "reader-document-challenge-v1";
-export const IMAGE_LABEL = "reader-image-v1";
-export const READER_COOKIE_PREFIX = "__Host-mdx_";
 
-/** How many page downloads a second the site's own reader allows itself. */
-export const IMAGE_REQUESTS_PER_SECOND = 4;
+/** A script-free document on the site's origin, where the reading session runs. */
+export const READER_PAGE_PATH = "/robots.txt";
 
-/** Seconds a grant is trusted short of its own expiry, so a page never arrives on a dead one. */
-export const GRANT_MARGIN_S = 15;
+/** How many page downloads the site's own reader keeps in flight. */
+export const PARALLEL_PAGE_DOWNLOADS = 4;
+
+/** Seconds allowed for one WebView operation: Turnstile may wait on Cloudflare for a while. */
+export const READER_TIMEOUT_S = 120;
 
 /** How long a fetched title page is reused for, covering the `getContent`/`getChapters` pair. */
 export const TITLE_CACHE_MS = 60_000;

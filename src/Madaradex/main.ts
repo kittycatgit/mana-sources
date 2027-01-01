@@ -16,7 +16,6 @@ import {
   type Option,
   type PageLink,
   type PageLinkResolver,
-  type PageRequestHandler,
   type PageSection,
   type PagedSearchResult,
   type ResolvedPageSection,
@@ -33,7 +32,7 @@ import {
 import { load, type Cheerio, type CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
 
-import { ReaderAccess, pageCountIn, readerConfigIn } from "./access.ts";
+import { pageCountIn, readChapterPages, readerConfigIn } from "./access.ts";
 import { HTML_ACCEPT, acceptStatus, buildClient, buildImageClient } from "./client.ts";
 import {
   FilterReader,
@@ -52,7 +51,6 @@ import {
   CHAPTERS_PER_PAGE,
   CONTENT_TYPE_BY_LABEL,
   FilterID,
-  IMAGE_REQUESTS_PER_SECOND,
   INDEX_PATH,
   ListID,
   MATURE_GENRES,
@@ -70,7 +68,7 @@ import {
 const info: SourceInfo = {
   id: "madaradex",
   name: "Madaradex",
-  version: "1.2.0",
+  version: "1.2.1",
   description: "Pulls manga, manhwa and manhua from madaradex.org",
   website: BASE_URL,
   rating: CatalogRating.EXPLICIT,
@@ -86,12 +84,7 @@ const config: SourceConfig = {
 };
 
 class MadaradexSource
-  implements
-    ChapterSource,
-    SearchProvider,
-    PageLinkResolver,
-    CoverRequestHandler,
-    PageRequestHandler
+  implements ChapterSource, SearchProvider, PageLinkResolver, CoverRequestHandler
 {
   readonly info = info;
   readonly config = config;
@@ -100,7 +93,6 @@ class MadaradexSource
   private images: HttpClient | undefined;
   private genreOptions: Option[] | undefined;
   private titleCache: { contentId: string; at: number; document: CheerioAPI } | undefined;
-  private readonly reader = new ReaderAccess(() => this.http);
 
   private get http(): HttpClient {
     this.client ??= buildClient({
@@ -112,18 +104,11 @@ class MadaradexSource
     return this.client;
   }
 
-  // Covers are ordinary uploads on the site. Pages are not: each request has to carry the
-  // grant and a fresh signature for the reading session `getChapterData` opened, which is
-  // what `ReaderAccess.prepare` adds, and the site's own reader never has more than four
-  // page downloads in flight.
+  // Covers are ordinary uploads on the site, served against a referer. Pages are not images
+  // the app can fetch: `getChapterData` reads them inside the reading session and hands the
+  // bytes over.
   private get imageHttp(): HttpClient {
-    if (!this.images) {
-      this.images = buildImageClient({
-        referer: `${BASE_URL}/`,
-        prepare: (request) => this.reader.prepare(request),
-      });
-      this.images.setRateLimit(IMAGE_REQUESTS_PER_SECOND, 1000);
-    }
+    this.images ??= buildImageClient({ referer: `${BASE_URL}/` });
     return this.images;
   }
 
@@ -349,21 +334,17 @@ class MadaradexSource
       );
     }
 
-    const access = await this.reader.open(url, reader.claim, reader);
+    const pages = await readChapterPages(reader, url);
     const listed = pageCountIn(html);
-    if (listed > 0 && access.pages.length < listed) {
+    if (listed > 0 && pages.length < listed) {
       throw new Error(
-        `Madaradex granted ${access.pages.length} of the ${listed} pages in "${chapterId}"; reopen the chapter.`,
+        `Madaradex granted ${pages.length} of the ${listed} pages in "${chapterId}"; reopen the chapter.`,
       );
     }
-    return { pages: access.pages.map((pageUrl) => ({ url: pageUrl })) };
+    return { pages: pages.map((raw) => ({ raw })) };
   }
 
   getCoverTransport(): HttpClient {
-    return this.imageHttp;
-  }
-
-  getPageTransport(): HttpClient {
     return this.imageHttp;
   }
 
