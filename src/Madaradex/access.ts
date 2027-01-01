@@ -77,8 +77,9 @@ export async function readChapterPages(
   const page = await WebViewPage.create({ timeout: READER_TIMEOUT_S });
   try {
     await page.goto(`${BASE_URL}${READER_PAGE_PATH}`, { waitUntil: "load" });
-    const opened = await page
-      .evaluate(openReader, {
+    let opened: unknown;
+    try {
+      opened = await page.evaluate(openReader, {
         claim: config.claim,
         siteKey: config.siteKey,
         action: config.action,
@@ -86,13 +87,11 @@ export async function readChapterPages(
         accessUrl: `${BASE_URL}${ACCESS_PATH}`,
         imagePrefix: IMAGE_PREFIX,
         parallel: PARALLEL_PAGE_DOWNLOADS,
-      })
-      .catch((error: unknown) => {
-        if (String(error instanceof Error ? error.message : error).includes(INTERACTION_NEEDED)) {
-          throw new CloudflareError(chapterUrl);
-        }
-        throw error;
       });
+    } catch (error) {
+      if (describe(error).includes(INTERACTION_NEEDED)) throw new CloudflareError(chapterUrl);
+      throw error;
+    }
     const count = Number((opened as ReaderOpened | undefined)?.pages ?? 0);
     if (!Number.isInteger(count) || count <= 0) {
       throw new Error("Madaradex granted a chapter with no pages in it.");
@@ -540,6 +539,22 @@ function readerPage(index: number): Promise<string> {
 }
 
 // -- helpers -----------------------------------------------------------------
+
+/**
+ * Everything an error says about itself. What the bridge rejects with is not always an
+ * `Error` — the app wraps a page exception in its own object — so the message, the name
+ * and the string form are all read.
+ */
+function describe(error: unknown): string {
+  if (error instanceof Error) return `${error.name} ${error.message}`;
+  if (typeof error === "object" && error !== null) {
+    const record = error as Record<string, unknown>;
+    return [record.name, record.message, record.description, JSON.stringify(error), String(error)]
+      .filter((part) => part !== undefined)
+      .join(" ");
+  }
+  return String(error);
+}
 
 function safeJson<T>(raw: string): T | undefined {
   try {
