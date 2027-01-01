@@ -26,7 +26,7 @@
       "path": "Ehentai",
       "environment": "source",
       "intents": 106957833,
-      "hash": "7419a6677419a6677419a6677419a6677419a6677419a6677419a6677419a667"
+      "hash": "6f5d4bfa6f5d4bfa6f5d4bfa6f5d4bfa6f5d4bfa6f5d4bfa6f5d4bfa6f5d4bfa"
     },
     {
       "id": "hiperdex",
@@ -48,7 +48,7 @@
       "path": "Hiperdex",
       "environment": "source",
       "intents": 102767624,
-      "hash": "62210a2662210a2662210a2662210a2662210a2662210a2662210a2662210a26"
+      "hash": "66dd67b466dd67b466dd67b466dd67b466dd67b466dd67b466dd67b466dd67b4"
     },
     {
       "id": "hitomi",
@@ -76,7 +76,7 @@
       "path": "Hitomi",
       "environment": "source",
       "intents": 102767625,
-      "hash": "09954b5209954b5209954b5209954b5209954b5209954b5209954b5209954b52"
+      "hash": "0e51ab920e51ab920e51ab920e51ab920e51ab920e51ab920e51ab920e51ab92"
     },
     {
       "id": "imhentai",
@@ -104,12 +104,12 @@
       "path": "Imhentai",
       "environment": "source",
       "intents": 2104329,
-      "hash": "7d46af137d46af137d46af137d46af137d46af137d46af137d46af137d46af13"
+      "hash": "7dfcef9e7dfcef9e7dfcef9e7dfcef9e7dfcef9e7dfcef9e7dfcef9e7dfcef9e"
     },
     {
       "id": "madaradex",
       "name": "Madaradex",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "description": "Pulls manga, manhwa and manhua from madaradex.org",
       "website": "https://madaradex.org",
       "rating": 2,
@@ -126,7 +126,7 @@
       "path": "Madaradex",
       "environment": "source",
       "intents": 35658760,
-      "hash": "5dd11cba5dd11cba5dd11cba5dd11cba5dd11cba5dd11cba5dd11cba5dd11cba"
+      "hash": "3c31c24e3c31c24e3c31c24e3c31c24e3c31c24e3c31c24e3c31c24e3c31c24e"
     },
     {
       "id": "manga18fx",
@@ -148,7 +148,7 @@
       "path": "Manga18fx",
       "environment": "source",
       "intents": 2100233,
-      "hash": "5603c6935603c6935603c6935603c6935603c6935603c6935603c6935603c693"
+      "hash": "514764fb514764fb514764fb514764fb514764fb514764fb514764fb514764fb"
     },
     {
       "id": "mangaball",
@@ -174,7 +174,7 @@
       "path": "Mangaball",
       "environment": "source",
       "intents": 102767625,
-      "hash": "3bd501823bd501823bd501823bd501823bd501823bd501823bd501823bd50182"
+      "hash": "37189d0e37189d0e37189d0e37189d0e37189d0e37189d0e37189d0e37189d0e"
     },
     {
       "id": "mangafire",
@@ -200,7 +200,7 @@
       "path": "Mangafire",
       "environment": "source",
       "intents": 106961929,
-      "hash": "558894b4558894b4558894b4558894b4558894b4558894b4558894b4558894b4"
+      "hash": "5a44f6655a44f6655a44f6655a44f6655a44f6655a44f6655a44f6655a44f665"
     },
     {
       "id": "mangak",
@@ -222,7 +222,7 @@
       "path": "Mangak",
       "environment": "source",
       "intents": 106961928,
-      "hash": "4144135b4144135b4144135b4144135b4144135b4144135b4144135b4144135b"
+      "hash": "460074ec460074ec460074ec460074ec460074ec460074ec460074ec460074ec"
     },
     {
       "id": "mkissa",
@@ -247,7 +247,7 @@
       "path": "Mkissa",
       "environment": "source",
       "intents": 102767625,
-      "hash": "7177883b7177883b7177883b7177883b7177883b7177883b7177883b7177883b"
+      "hash": "7633e9ac7633e9ac7633e9ac7633e9ac7633e9ac7633e9ac7633e9ac7633e9ac"
     },
     {
       "id": "nhentai",
@@ -271,7 +271,7 @@
       "path": "Nhentai",
       "environment": "source",
       "intents": 2104329,
-      "hash": "2d839c492d839c492d839c492d839c492d839c492d839c492d839c492d839c49"
+      "hash": "28c73df628c73df628c73df628c73df628c73df628c73df628c73df628c73df6"
     },
     {
       "id": "tailspace",
@@ -293,7 +293,7 @@
       "path": "Tailspace",
       "environment": "source",
       "intents": 2104328,
-      "hash": "6f5a39776f5a39776f5a39776f5a39776f5a39776f5a39776f5a39776f5a3977"
+      "hash": "6a9dd8206a9dd8206a9dd8206a9dd8206a9dd8206a9dd8206a9dd8206a9dd820"
     },
     {
       "id": "weebcentral",
@@ -315,7 +315,7 @@
       "path": "Weebcentral",
       "environment": "source",
       "intents": 2104328,
-      "hash": "7118fc5a7118fc5a7118fc5a7118fc5a7118fc5a7118fc5a7118fc5a7118fc5a"
+      "hash": "75d5603575d5603575d5603575d5603575d5603575d5603575d5603575d56035"
     }
   ]
 }
